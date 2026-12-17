@@ -49,13 +49,16 @@ jobs:
           name: TroysFileRenamer-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
+      - name: Give the APK a clear, unique file name
+        run: cp app/build/outputs/apk/debug/app-debug.apk TroysFileRenamer.apk
+
       - name: Publish APK as a release (direct download link)
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Troy's File Renamer (latest build)
-          files: app/build/outputs/apk/debug/*.apk
+          files: TroysFileRenamer.apk
           make_latest: true
 
   # Optional: builds a signed Play Store bundle when you add these four repository secrets:

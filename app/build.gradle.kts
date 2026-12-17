@@ -13,10 +13,10 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.troysfilerenamer.tv"
+        applicationId = "com.troykavanagh.filerenamer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
         versionName = "1.1.0"
     }
 
