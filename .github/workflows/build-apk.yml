@@ -36,6 +36,14 @@ jobs:
       - name: Build debug APK (installable on your phone)
         run: gradle assembleDebug --no-daemon
 
+      - name: Check the APK is valid and signed
+        run: |
+          BT="$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)"
+          APK="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          echo "== $APK"; ls -l "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | head -12
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|sdkVersion|targetSdk|uses-permission|launchable-activity|native-code"
+
       - uses: actions/upload-artifact@v4
         with:
           name: TroysFileRenamer-debug-apk
