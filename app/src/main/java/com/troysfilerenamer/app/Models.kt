@@ -15,8 +15,14 @@ data class Candidate(
     val episode: Int,
     /** Lower-cased names already in the same folder, used to avoid overwriting anything. */
     val dirNames: MutableSet<String>,
+    /** Set only for files on a NAS: where it lives, and its path inside the share. */
+    val smbServer: SmbServer? = null,
+    val smbPath: String = "",
 ) {
     val changed: Boolean get() = oldName != newName
 }
 
-data class FolderEntry(val uri: Uri, val label: String)
+data class SmbTarget(val server: SmbServer, val path: String)
+
+/** A folder to scan: either a phone/SD/USB folder (uri) or a folder on a NAS (smb). */
+data class FolderEntry(val uri: Uri?, val label: String, val smb: SmbTarget? = null)

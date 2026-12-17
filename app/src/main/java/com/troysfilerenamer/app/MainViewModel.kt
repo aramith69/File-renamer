@@ -18,6 +18,8 @@ import kotlinx.coroutines.withContext
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val files = SafFiles(app.contentResolver)
+    private val smb = SmbFiles()
+    private val smbPrefs = SmbPrefs(app)
     private var scanJob: Job? = null
 
     val folders = mutableStateListOf<FolderEntry>()
@@ -40,6 +42,104 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     /** Files that could not be renamed, with the reason; shown in a dialog after a run. */
     var report by mutableStateOf<List<String>>(emptyList())
+
+    // ---------- NAS (network) folders ----------
+    var nasOpen by mutableStateOf(false)
+        private set
+    /** Set once connected; null while the login form is showing. */
+    var nasServer by mutableStateOf<SmbServer?>(null)
+        private set
+    var nasPath by mutableStateOf("")
+        private set
+    var nasDirs by mutableStateOf<List<String>>(emptyList())
+        private set
+    var nasLoading by mutableStateOf(false)
+        private set
+    var nasError by mutableStateOf<String?>(null)
+        private set
+    var nasSaved by mutableStateOf<SmbServer?>(null)
+        private set
+
+    fun openNas() {
+        nasSaved = smbPrefs.load()
+        nasServer = null
+        nasError = null
+        nasPath = ""
+        nasDirs = emptyList()
+        nasOpen = true
+    }
+
+    fun closeNas() {
+        nasOpen = false
+        nasServer = null
+        nasError = null
+    }
+
+    fun nasBackToLogin() {
+        nasServer = null
+        nasError = null
+    }
+
+    /** Cleans what the user typed: \\NAS\Share, smb://NAS/Share/Folder, NAS, etc. */
+    fun nasConnect(hostIn: String, shareIn: String, user: String, pass: String) {
+        var host = hostIn.trim().removePrefix("smb://").trimStart('\\', '/')
+        host = host.substringBefore('/').substringBefore('\\')
+        val parts = shareIn.trim().trim('\\', '/').split('/', '\\').filter { it.isNotBlank() }
+        if (host.isBlank() || parts.isEmpty()) {
+            nasError = "Enter the NAS address and the share name."
+            return
+        }
+        val server = SmbServer(host, parts.first(), user.trim(), pass)
+        nasServer = server
+        nasPath = parts.drop(1).joinToString("\\")
+        nasError = null
+        loadNas(save = true)
+    }
+
+    private fun loadNas(save: Boolean = false) {
+        val server = nasServer ?: return
+        val path = nasPath
+        nasLoading = true
+        nasError = null
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val dirs = smb.listFolders(server, path)
+                withContext(Dispatchers.Main) {
+                    nasDirs = dirs
+                    if (save) smbPrefs.save(server)
+                }
+            } catch (e: Exception) {
+                val text = smb.friendly(e)
+                withContext(Dispatchers.Main) {
+                    nasDirs = emptyList()
+                    nasError = text
+                    if (save) nasServer = null   // login problem: go back to the form
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) { nasLoading = false }
+            }
+        }
+    }
+
+    fun nasEnter(dir: String) {
+        nasPath = if (nasPath.isEmpty()) dir else nasPath + "\\" + dir
+        loadNas()
+    }
+
+    fun nasUp() {
+        nasPath = nasPath.substringBeforeLast('\\', "")
+        loadNas()
+    }
+
+    fun nasUse() {
+        val server = nasServer ?: return
+        val where = server.share + (if (nasPath.isEmpty()) "" else "/" + nasPath.replace('\\', '/'))
+        val target = SmbTarget(server, nasPath)
+        if (folders.none { it.smb == target }) {
+            folders.add(FolderEntry(null, "NAS: ${server.host}/$where", target))
+        }
+        closeNas()
+    }
 
     fun isDone(id: Long): Boolean = statuses[id]?.startsWith("✓") == true
 
@@ -85,18 +185,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         statuses = emptyMap()
         progress = ""
         scanning = true
-        val roots = folders.map { it.uri }
+        val roots = folders.toList()
         scanJob = viewModelScope.launch(Dispatchers.IO) {
             val found = ArrayList<Candidate>()
+            val problems = ArrayList<String>()
             try {
                 for (root in roots) {
-                    found.addAll(files.scan(this, root) { p -> progress = p })
+                    try {
+                        val t = root.smb
+                        if (t != null) {
+                            found.addAll(smb.scan(this, t.server, t.path) { p -> progress = p })
+                        } else if (root.uri != null) {
+                            found.addAll(files.scan(this, root.uri, { p -> progress = p }))
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        problems.add("${root.label}: ${smb.friendly(e)}")
+                    }
                 }
                 val changed = found.count { it.changed }
                 withContext(Dispatchers.Main) {
                     candidates = found
                     selected = found.filter { it.changed }.map { it.id }.toSet()
                     message = "Found ${found.size} episode files, $changed to rename"
+                    if (problems.isNotEmpty()) report = problems
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) { scanning = false }
@@ -150,20 +263,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     statuses = statuses + batch.mapValues { (_, r) -> (if (r.ok) "✓ " else "✗ ") + r.text }
                     candidates = candidates.map { c ->
                         val r = batch[c.id]
-                        if (r != null && r.ok) c.copy(oldName = r.finalName ?: c.newName, docUri = r.newUri ?: c.docUri) else c
+                        if (r != null && r.ok) c.copy(oldName = r.finalName ?: c.newName, docUri = r.newUri ?: c.docUri, smbPath = r.newSmbPath ?: c.smbPath) else c
                     }
                 }
             }
 
             try {
                 for (c in todo) {
-                    val r = files.rename(c)
+                    val r = if (c.smbServer != null) smb.rename(c) else files.rename(c)
                     pending[c.id] = r
                     if (r.ok) ok++ else if (problems.size < 100) problems.add("${c.oldName}\n   ${r.text}")
                     if (pending.size >= 10) flush()
                 }
             } finally {
                 flush()
+                smb.closeAll()
                 withContext(NonCancellable + Dispatchers.Main) {
                     val doneIds = todo.map { it.id }.toSet()
                     selected = selected - doneIds

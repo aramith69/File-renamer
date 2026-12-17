@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No permissions needed: the user grants access to each folder with Android's folder picker. -->
+    <!-- Folders on the phone/SD/USB use Android's folder picker (no permission). Internet is used ONLY to reach a NAS you add. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"

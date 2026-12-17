@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,6 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -128,6 +132,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                 RenamerScreen(
                     vm = vm,
                     onAddFolder = { picker.launch(null) },
+                    onAddNas = { vm.openNas() },
                     onPreview = { showPreview = true },
                 )
             } else {
@@ -136,10 +141,12 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
+    if (vm.nasOpen) NasDialog(vm)
+
     if (vm.report.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { vm.dismissReport() },
-            title = { Text("${vm.report.size} file" + (if (vm.report.size == 1) "" else "s") + " not renamed") },
+            title = { Text("${vm.report.size} problem" + (if (vm.report.size == 1) "" else "s")) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 380.dp)) {
                     items(vm.report) { line ->
@@ -168,7 +175,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
 }
 
 @Composable
-fun RenamerScreen(vm: MainViewModel, onAddFolder: () -> Unit, onPreview: () -> Unit) {
+fun RenamerScreen(vm: MainViewModel, onAddFolder: () -> Unit, onAddNas: () -> Unit, onPreview: () -> Unit) {
     val visible = remember(vm.candidates, vm.showOnlyChanges, vm.statuses) {
         vm.candidates.filter { !vm.showOnlyChanges || it.changed || vm.statuses.containsKey(it.id) }
     }
@@ -191,23 +198,25 @@ fun RenamerScreen(vm: MainViewModel, onAddFolder: () -> Unit, onPreview: () -> U
                         color = DimText,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = onAddFolder) { Text("+ Add folder") }
+                    OutlinedButton(onClick = onAddFolder) { Text("+ Phone") }
+                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    OutlinedButton(onClick = onAddNas) { Text("+ NAS") }
                 }
                 if (vm.folders.isEmpty()) {
                     Text(
-                        "Tap “Add folder”, then choose a folder that holds your TV shows " +
-                            "(internal storage, SD card or USB drive). Choose the show folders themselves " +
-                            "or a folder inside the drive, not the very top of it.",
+                        "Tap “+ NAS” to browse your network drive, or “+ Phone” for a folder on this phone, " +
+                            "SD card or USB drive. Choose the folder that holds your TV shows, " +
+                            "not the very top of a drive.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DimText,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
-            items(vm.folders.toList(), key = { "f:" + it.uri }) { f ->
+            items(vm.folders.toList(), key = { "f:" + it.uri + "|" + it.label }) { f ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "📁  ${f.label}",
+                        (if (f.smb != null) "🖧  " else "📁  ") + f.label,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -305,6 +314,105 @@ fun RenamerScreen(vm: MainViewModel, onAddFolder: () -> Unit, onPreview: () -> U
             }
         }
     }
+}
+
+@Composable
+fun NasDialog(vm: MainViewModel) {
+    val saved = vm.nasSaved
+    var host by remember { mutableStateOf(saved?.host ?: "") }
+    var share by remember { mutableStateOf(saved?.share ?: "") }
+    var user by remember { mutableStateOf(saved?.user ?: "") }
+    var pass by remember { mutableStateOf(saved?.pass ?: "") }
+    val server = vm.nasServer
+
+    AlertDialog(
+        onDismissRequest = { vm.closeNas() },
+        title = { Text(if (server == null) "Connect to your NAS" else "Choose the folder to scan") },
+        text = {
+            if (server == null) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        host, { host = it }, label = { Text("NAS address (e.g. 192.168.1.20)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    OutlinedTextField(
+                        share, { share = it }, label = { Text("Share name (e.g. Multimedia)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        user, { user = it }, label = { Text("Username") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        pass, { pass = it }, label = { Text("Password") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    )
+                    vm.nasError?.let { Text(it, color = WarnText, style = MaterialTheme.typography.bodySmall) }
+                    Text(
+                        "Share name is the top-level shared folder on the NAS. Your login is saved on this phone, " +
+                            "encrypted. Away from home, use the NAS's Tailscale address.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DimText,
+                    )
+                }
+            } else {
+                Column {
+                    Text(
+                        server.host + " / " + server.share + (if (vm.nasPath.isEmpty()) "" else " / " + vm.nasPath.replace('\\', '/')),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DimText,
+                    )
+                    if (vm.nasLoading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                    vm.nasError?.let { Text(it, color = WarnText, style = MaterialTheme.typography.bodySmall) }
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        if (vm.nasPath.isNotEmpty()) {
+                            item(key = "up") {
+                                Text(
+                                    "⬆  Up one level",
+                                    modifier = Modifier.fillMaxWidth().clickable { vm.nasUp() }.padding(vertical = 12.dp),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        items(vm.nasDirs, key = { "d:$it" }) { d ->
+                            Text(
+                                "📁  $d",
+                                modifier = Modifier.fillMaxWidth().clickable { vm.nasEnter(d) }.padding(vertical = 12.dp),
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        }
+                        if (!vm.nasLoading && vm.nasDirs.isEmpty() && vm.nasError == null) {
+                            item(key = "none") {
+                                Text("No folders in here. You can still use this folder.", color = DimText,
+                                    modifier = Modifier.padding(vertical = 12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (server == null) {
+                Button(
+                    onClick = { vm.nasConnect(host, share, user, pass) },
+                    enabled = host.isNotBlank() && share.isNotBlank() && !vm.nasLoading,
+                ) { Text(if (vm.nasLoading) "CONNECTING…" else "CONNECT") }
+            } else {
+                Button(onClick = { vm.nasUse() }, enabled = !vm.nasLoading) { Text("USE THIS FOLDER") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (server == null) vm.closeNas() else vm.nasBackToLogin() }) {
+                Text(if (server == null) "Cancel" else "Back")
+            }
+        },
+    )
 }
 
 @Composable
@@ -454,9 +562,11 @@ fun AboutScreen() {
         )
         AboutCard(
             "FOLDER ACCESS",
-            "Android only lets an app change files in folders you give it access to. Tap “Add folder” and " +
-                "choose the folder or drive to scan. The app has no other storage permission, no internet " +
-                "access and collects no data. Some cloud storage providers do not allow renaming; those files will show an error.",
+            "PHONE / SD / USB: tap “+ Phone” and choose the folder. Android only lets an app change files in " +
+                "folders you give it access to.\n\n" +
+                "NAS: tap “+ NAS”, enter the NAS address, share name and login, then browse to the folder that holds " +
+                "your shows. The NAS needs file sharing (SMB) turned on and a user that is allowed to write to the share. " +
+                "The internet permission is used only to talk to the NAS you add. Nothing is sent anywhere else and no data is collected.",
         )
         Text(
             "Troy's File Renamer v1.0.0",

@@ -122,6 +122,7 @@ class SafFiles(private val resolver: ContentResolver) {
         val text: String,
         val newUri: Uri? = null,
         val finalName: String? = null,
+        val newSmbPath: String? = null,
     )
 
     private fun fail(text: String) = RenameResult(false, text)
