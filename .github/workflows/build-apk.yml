@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +40,15 @@ jobs:
         with:
           name: TroysFileRenamer-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Publish APK as a release (direct download link)
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Troy's File Renamer (latest build)
+          files: app/build/outputs/apk/debug/*.apk
+          make_latest: true
 
   # Optional: builds a signed Play Store bundle when you add these four repository secrets:
   # KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
