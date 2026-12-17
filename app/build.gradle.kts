@@ -16,11 +16,18 @@ android {
         applicationId = "com.troysfilerenamer.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         versionName = "1.1.0"
     }
 
     signingConfigs {
+        // One fixed key for every build, so a new build always installs over the previous one.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
