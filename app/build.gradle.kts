@@ -16,7 +16,7 @@ android {
         applicationId = "com.troykavanagh.filerenamer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
+        versionCode = 6
         versionName = "1.1.0"
     }
 
@@ -79,7 +79,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // Network (SMB) access to a NAS, and encrypted storage for the saved NAS password.
-    implementation("com.hierynomus:smbj:0.13.0")
+    implementation("com.hierynomus:smbj:0.11.5")
+    implementation("com.rapid7.client:dcerpc:0.12.0")  // lists the NAS's shared drives
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

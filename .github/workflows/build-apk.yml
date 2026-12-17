@@ -61,6 +61,12 @@ jobs:
           files: TroysFileRenamer.apk
           make_latest: true
 
+      - name: Remove the old app-debug.apk from the release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete-asset latest app-debug.apk --yes --repo "$GITHUB_REPOSITORY" || true
+
   # Optional: builds a signed Play Store bundle when you add these four repository secrets:
   # KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
   release:

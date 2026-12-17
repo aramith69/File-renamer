@@ -46,7 +46,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- NAS (network) folders ----------
     var nasOpen by mutableStateOf(false)
         private set
-    /** Set once connected; null while the login form is showing. */
+    /** Set once logged in to the NAS (share is blank until a drive is chosen). */
+    var nasLogin by mutableStateOf<SmbServer?>(null)
+        private set
+    var nasShares by mutableStateOf<List<String>>(emptyList())
+        private set
+    /** Set once a shared drive is chosen; then [nasPath] and [nasDirs] show its folders. */
     var nasServer by mutableStateOf<SmbServer?>(null)
         private set
     var nasPath by mutableStateOf("")
@@ -62,6 +67,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openNas() {
         nasSaved = smbPrefs.load()
+        nasLogin = null
+        nasShares = emptyList()
         nasServer = null
         nasError = null
         nasPath = ""
@@ -71,32 +78,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeNas() {
         nasOpen = false
+        nasLogin = null
         nasServer = null
         nasError = null
     }
 
+    /** Back from the drive list to the login form. */
     fun nasBackToLogin() {
-        nasServer = null
+        nasLogin = null
+        nasShares = emptyList()
         nasError = null
     }
 
-    /** Cleans what the user typed: \\NAS\Share, smb://NAS/Share/Folder, NAS, etc. */
-    fun nasConnect(hostIn: String, shareIn: String, user: String, pass: String) {
+    /**
+     * Logs in and lists the NAS's shared drives. If [shareIn] is filled in, goes straight into
+     * that share instead. Accepts what people paste: 192.168.1.20, \\NAS, smb://NAS/Share/Folder.
+     */
+    fun nasConnect(hostIn: String, user: String, pass: String, shareIn: String) {
         var host = hostIn.trim().removePrefix("smb://").trimStart('\\', '/')
+        val fromHost = host.substringAfter('/', host.substringAfter('\\', "")).trim('/', '\\')
         host = host.substringBefore('/').substringBefore('\\')
-        val parts = shareIn.trim().trim('\\', '/').split('/', '\\').filter { it.isNotBlank() }
-        if (host.isBlank() || parts.isEmpty()) {
-            nasError = "Enter the NAS address and the share name."
+        if (host.isBlank()) {
+            nasError = "Enter your NAS address first."
             return
         }
-        val server = SmbServer(host, parts.first(), user.trim(), pass)
-        nasServer = server
-        nasPath = parts.drop(1).joinToString("\\")
+        val shareParts = (shareIn.ifBlank { fromHost }).trim().trim('\\', '/')
+            .split('/', '\\').filter { it.isNotBlank() }
+        val login = SmbServer(host, "", user.trim(), pass)
         nasError = null
-        loadNas(save = true)
+        nasLoading = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (shareParts.isEmpty()) {
+                    val shares = smb.listShares(login)
+                    withContext(Dispatchers.Main) {
+                        smbPrefs.save(login)
+                        nasLogin = login
+                        nasShares = shares
+                        nasServer = null
+                        if (shares.isEmpty()) nasError = "Logged in, but the NAS shows no shared drives. Type the share name below instead."
+                    }
+                } else {
+                    val server = login.copy(share = shareParts.first())
+                    val path = shareParts.drop(1).joinToString("\\")
+                    val dirs = smb.listFolders(server, path)
+                    withContext(Dispatchers.Main) {
+                        smbPrefs.save(login)
+                        nasLogin = login
+                        nasShares = emptyList()
+                        nasServer = server
+                        nasPath = path
+                        nasDirs = dirs
+                    }
+                }
+            } catch (e: Exception) {
+                val text = smb.friendly(e)
+                withContext(Dispatchers.Main) { nasError = text }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) { nasLoading = false }
+            }
+        }
     }
 
-    private fun loadNas(save: Boolean = false) {
+    fun nasPickShare(name: String) {
+        val login = nasLogin ?: return
+        nasServer = login.copy(share = name)
+        nasPath = ""
+        nasDirs = emptyList()
+        loadFolders()
+    }
+
+    private fun loadFolders() {
         val server = nasServer ?: return
         val path = nasPath
         nasLoading = true
@@ -104,16 +156,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val dirs = smb.listFolders(server, path)
-                withContext(Dispatchers.Main) {
-                    nasDirs = dirs
-                    if (save) smbPrefs.save(server)
-                }
+                withContext(Dispatchers.Main) { nasDirs = dirs }
             } catch (e: Exception) {
                 val text = smb.friendly(e)
                 withContext(Dispatchers.Main) {
                     nasDirs = emptyList()
                     nasError = text
-                    if (save) nasServer = null   // login problem: go back to the form
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) { nasLoading = false }
@@ -123,12 +171,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun nasEnter(dir: String) {
         nasPath = if (nasPath.isEmpty()) dir else nasPath + "\\" + dir
-        loadNas()
+        loadFolders()
     }
 
+    /** Up one folder; from the top of a drive, back to the list of drives. */
     fun nasUp() {
+        if (nasPath.isEmpty()) {
+            nasServer = null
+            nasDirs = emptyList()
+            nasError = null
+            if (nasShares.isEmpty()) nasLogin = null   // came straight in by share name
+            return
+        }
         nasPath = nasPath.substringBeforeLast('\\', "")
-        loadNas()
+        loadFolders()
     }
 
     fun nasUse() {

@@ -15,6 +15,8 @@ import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
+import com.rapid7.client.dcerpc.mssrvs.ServerService
+import com.rapid7.client.dcerpc.transport.SMBTransportFactories
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import java.util.EnumSet
@@ -87,17 +89,38 @@ class SmbFiles {
 
     private val live = HashMap<SmbServer, Live>()
 
+    private fun config() = SmbConfig.builder()
+        .withTimeout(20, TimeUnit.SECONDS)
+        .withSoTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private fun authFor(server: SmbServer) =
+        if (server.user.isBlank()) AuthenticationContext.guest()
+        else AuthenticationContext(server.user, server.pass.toCharArray(), server.domain)
+
+    /** The shared drives on the NAS (hidden admin shares such as IPC$ are left out). */
+    fun listShares(server: SmbServer): List<String> {
+        val client = SMBClient(config())
+        try {
+            client.connect(server.host).use { conn ->
+                conn.authenticate(authFor(server)).use { session ->
+                    val transport = SMBTransportFactories.SRVSVC.getTransport(session)
+                    return ServerService(transport).shares0
+                        .map { it.netName }
+                        .filter { !it.endsWith("$") }
+                        .sortedBy { it.lowercase() }
+                }
+            }
+        } finally {
+            try { client.close() } catch (_: Exception) {}
+        }
+    }
+
     private fun connect(server: SmbServer): Live {
-        val config = SmbConfig.builder()
-            .withTimeout(20, TimeUnit.SECONDS)
-            .withSoTimeout(60, TimeUnit.SECONDS)
-            .build()
-        val client = SMBClient(config)
+        val client = SMBClient(config())
         try {
             val conn = client.connect(server.host)
-            val auth = if (server.user.isBlank()) AuthenticationContext.guest()
-            else AuthenticationContext(server.user, server.pass.toCharArray(), server.domain)
-            val session = conn.authenticate(auth)
+            val session = conn.authenticate(authFor(server))
             val share = session.connectShare(server.share) as DiskShare
             return Live(client, conn, session, share)
         } catch (e: Exception) {

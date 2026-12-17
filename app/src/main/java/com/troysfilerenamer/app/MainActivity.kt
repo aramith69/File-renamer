@@ -320,28 +320,38 @@ fun RenamerScreen(vm: MainViewModel, onAddFolder: () -> Unit, onAddNas: () -> Un
 fun NasDialog(vm: MainViewModel) {
     val saved = vm.nasSaved
     var host by remember { mutableStateOf(saved?.host ?: "") }
-    var share by remember { mutableStateOf(saved?.share ?: "") }
     var user by remember { mutableStateOf(saved?.user ?: "") }
     var pass by remember { mutableStateOf(saved?.pass ?: "") }
+    var share by remember { mutableStateOf("") }
+    val login = vm.nasLogin
     val server = vm.nasServer
+    val stage = when {
+        server != null -> 2      // browsing folders inside a drive
+        login != null -> 1       // choosing a shared drive
+        else -> 0                // login form
+    }
 
     AlertDialog(
         onDismissRequest = { vm.closeNas() },
-        title = { Text(if (server == null) "Connect to your NAS" else "Choose the folder to scan") },
+        title = {
+            Text(
+                when (stage) {
+                    0 -> "Connect to your NAS"
+                    1 -> "Choose a drive"
+                    else -> "Choose the folder to scan"
+                }
+            )
+        },
         text = {
-            if (server == null) {
-                Column(
+            when (stage) {
+                0 -> Column(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
-                        host, { host = it }, label = { Text("NAS address (e.g. 192.168.1.20)") },
+                        host, { host = it }, label = { Text("NAS address (IP), e.g. 192.168.1.20") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    )
-                    OutlinedTextField(
-                        share, { share = it }, label = { Text("Share name (e.g. Multimedia)") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         user, { user = it }, label = { Text("Username") },
@@ -353,32 +363,51 @@ fun NasDialog(vm: MainViewModel) {
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
+                    OutlinedTextField(
+                        share, { share = it }, label = { Text("Drive name (optional)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (vm.nasLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     vm.nasError?.let { Text(it, color = WarnText, style = MaterialTheme.typography.bodySmall) }
                     Text(
-                        "Share name is the top-level shared folder on the NAS. Your login is saved on this phone, " +
-                            "encrypted. Away from home, use the NAS's Tailscale address.",
+                        "Leave “Drive name” empty and the app will list the NAS's shared drives for you to pick. " +
+                            "Your login is saved on this phone, encrypted. Away from home, use the NAS's Tailscale address.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DimText,
                     )
                 }
-            } else {
-                Column {
+
+                1 -> Column {
+                    Text(login?.host ?: "", style = MaterialTheme.typography.labelMedium, color = DimText)
+                    vm.nasError?.let { Text(it, color = WarnText, style = MaterialTheme.typography.bodySmall) }
+                    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        items(vm.nasShares, key = { "s:$it" }) { s ->
+                            Text(
+                                "🖴  $s",
+                                modifier = Modifier.fillMaxWidth().clickable { vm.nasPickShare(s) }.padding(vertical = 14.dp),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        }
+                    }
+                }
+
+                else -> Column {
+                    val sv = server!!
                     Text(
-                        server.host + " / " + server.share + (if (vm.nasPath.isEmpty()) "" else " / " + vm.nasPath.replace('\\', '/')),
+                        sv.host + " / " + sv.share + (if (vm.nasPath.isEmpty()) "" else " / " + vm.nasPath.replace('\\', '/')),
                         style = MaterialTheme.typography.labelMedium,
                         color = DimText,
                     )
                     if (vm.nasLoading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                     vm.nasError?.let { Text(it, color = WarnText, style = MaterialTheme.typography.bodySmall) }
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        if (vm.nasPath.isNotEmpty()) {
-                            item(key = "up") {
-                                Text(
-                                    "⬆  Up one level",
-                                    modifier = Modifier.fillMaxWidth().clickable { vm.nasUp() }.padding(vertical = 12.dp),
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                        item(key = "up") {
+                            Text(
+                                if (vm.nasPath.isEmpty()) "⬆  Back to drives" else "⬆  Up one level",
+                                modifier = Modifier.fillMaxWidth().clickable { vm.nasUp() }.padding(vertical = 12.dp),
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                         items(vm.nasDirs, key = { "d:$it" }) { d ->
                             Text(
@@ -389,8 +418,10 @@ fun NasDialog(vm: MainViewModel) {
                         }
                         if (!vm.nasLoading && vm.nasDirs.isEmpty() && vm.nasError == null) {
                             item(key = "none") {
-                                Text("No folders in here. You can still use this folder.", color = DimText,
-                                    modifier = Modifier.padding(vertical = 12.dp))
+                                Text(
+                                    "No folders in here. You can still use this folder.", color = DimText,
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                )
                             }
                         }
                     }
@@ -398,19 +429,23 @@ fun NasDialog(vm: MainViewModel) {
             }
         },
         confirmButton = {
-            if (server == null) {
-                Button(
-                    onClick = { vm.nasConnect(host, share, user, pass) },
-                    enabled = host.isNotBlank() && share.isNotBlank() && !vm.nasLoading,
+            when (stage) {
+                0 -> Button(
+                    onClick = { vm.nasConnect(host, user, pass, share) },
+                    enabled = host.isNotBlank() && !vm.nasLoading,
                 ) { Text(if (vm.nasLoading) "CONNECTING…" else "CONNECT") }
-            } else {
-                Button(onClick = { vm.nasUse() }, enabled = !vm.nasLoading) { Text("USE THIS FOLDER") }
+                1 -> {}
+                else -> Button(onClick = { vm.nasUse() }, enabled = !vm.nasLoading) { Text("USE THIS FOLDER") }
             }
         },
         dismissButton = {
-            TextButton(onClick = { if (server == null) vm.closeNas() else vm.nasBackToLogin() }) {
-                Text(if (server == null) "Cancel" else "Back")
-            }
+            TextButton(onClick = {
+                when (stage) {
+                    0 -> vm.closeNas()
+                    1 -> vm.nasBackToLogin()
+                    else -> vm.closeNas()
+                }
+            }) { Text(if (stage == 1) "Back" else "Cancel") }
         },
     )
 }
